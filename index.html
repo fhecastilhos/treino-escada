@@ -175,7 +175,7 @@ function noiseBuf(c,d){const b=c.createBuffer(1,Math.ceil(c.sampleRate*d),c.samp
 function N(c,d,t=0){const s=c.createBufferSource();s.buffer=noiseBuf(c,d);s.start(t);return s}
 function ir(c,d,dec){const n=Math.ceil(c.sampleRate*d),b=c.createBuffer(2,n,c.sampleRate);for(let ch=0;ch<2;ch++){const x=b.getChannelData(ch);let lp=0;for(let i=0;i<n;i++){lp+=(Math.random()*2-1-lp)*.3;x[i]=lp*Math.pow(1-i/n,dec)}}return b}
 const CV={};function curve(k){if(CV[k])return CV[k];const a=new Float32Array(2048);for(let i=0;i<2048;i++){const x=i/1024-1;a[i]=Math.tanh(x*k)/Math.tanh(k)}return CV[k]=a}
-function shp(c,k){const s=c.createWaveShaper();s.curve=curve(k);s.oversample='2x';return s}
+function shp(c,k){const s=c.createWaveShaper();s.curve=curve(k);s.oversample=(c instanceof (window.AudioContext||window.webkitAudioContext))?'none':'2x';return s}
 function room(c,out,d,wet){const cv=c.createConvolver();cv.buffer=ir(c,d,3);const w=G(c,wet);cv.connect(w).connect(out);return cv}
 function metal(c,mul,amp,t=0){const s=G(c,amp);[205.3,304.4,369.6,522.7,540,800].forEach(f=>{const o=O(c,'square',f*mul);o.connect(s);o.start(t)});return s}
 
@@ -237,27 +237,30 @@ function mixer(){
   const glue=ctx.createDynamicsCompressor();glue.threshold.value=-16;glue.knee.value=6;glue.ratio.value=2.5;glue.attack.value=.015;glue.release.value=.2;
   mVol=gn(opts.vol*.8);dk=gn(1);glue.connect(dk).connect(mVol).connect(master);
   drums=gn(.9);drums.connect(glue);synth=gn(1);sc=gn(1);synth.connect(sc).connect(glue);
-  const cv=ctx.createConvolver();cv.buffer=ir(ctx,2.4,3.2);revIn=gn(1);revIn.connect(cv).connect(gn(.4)).connect(glue);
-  dIn=gn(1);dL=ctx.createDelay(1.5);dR=ctx.createDelay(1.5);dIn.connect(dL);const f1=gn(.35),f2=gn(.35),lp=F(ctx,'lowpass',3500);
+  const cv=ctx.createConvolver();cv.buffer=ir(ctx,1.8,3.2);revIn=gn(1);revIn.connect(cv).connect(gn(.4)).connect(glue);
+  dIn=gn(.3);dL=ctx.createDelay(1.5);dR=ctx.createDelay(1.5);dIn.connect(dL);const f1=gn(.35),f2=gn(.35),lp=F(ctx,'lowpass',3500);
   dL.connect(lp).connect(f1).connect(dR);dR.connect(f2).connect(dL);out(dL,-.7,glue);out(dR,.7,glue);
-  sfx=gn(.9);sfx.connect(master);vBus=gn(1.3);vBus.connect(master)}
-function duckSC(t,depth,len){sc.gain.setValueAtTime(depth,t);sc.gain.linearRampToValueAtTime(1,t+len)}
+  sfx=gn(.9);sfx.connect(master);vBus=gn(1.3);vBus.connect(master);
+  /* amplificadores fixos: criados uma vez, em vez de um por nota (alivia o processador no fim do treino) */
+  GTR=[-.65,.65].map(pn=>{const i=gn(1),cab=F(ctx,'lowpass',4300,.9);i.connect(F(ctx,'highpass',90)).connect(gn(7)).connect(shp(ctx,9)).connect(F(ctx,'peaking',900,1)).connect(cab);out(cab,pn,synth);cab.connect(gn(.12)).connect(revIn);return i});
+  RB=gn(1);RB.connect(shp(ctx,2)).connect(synth)}
+let GTR,RB;
+function duckSC(){}
 function duckV(t,d){dk.gain.setTargetAtTime(.32,t,.03);dk.gain.setTargetAtTime(1,t+d,.25)}
 /* instrumentos */
 function env(t,a,v,rel,hold=0){const g=gn(0);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(v,t+a);if(hold)g.gain.setValueAtTime(v,t+a+hold);g.gain.exponentialRampToValueAtTime(.0001,t+a+hold+rel);return g}
 function osc(type,m,t,dt=0){const o=O(ctx,type,mtof(m),t);o.detune.value=dt;return o}
 function bassE(t,m,dur,L){const g=env(t,.004,.32,dur*.9),lp=F(ctx,'lowpass',400+L*450,4);lp.frequency.setValueAtTime(400+L*450,t);lp.frequency.exponentialRampToValueAtTime(170,t+dur*.8);
-  [-10,10].forEach(dt=>{const o=osc('sawtooth',m,t,dt);o.connect(lp);o.start(t);o.stop(t+dur+.05)});const s=osc('sine',m-12,t),sg=gn(.6);s.connect(sg).connect(g);s.start(t);s.stop(t+dur+.05);lp.connect(g).connect(synth)}
-function pluck(t,m,dur){const g=env(t,.003,.085,.22),lp=F(ctx,'lowpass',5200,2);lp.frequency.setValueAtTime(5200,t);lp.frequency.exponentialRampToValueAtTime(700,t+.16);
-  [-9,9].forEach(dt=>{const o=osc('sawtooth',m,t,dt);o.connect(lp);o.start(t);o.stop(t+.3)});lp.connect(g);out(g,(Math.random()-.5)*.5,synth);g.connect(gn(.3)).connect(dIn);g.connect(gn(.25)).connect(revIn)}
-function stab(t,ms){const g=env(t,.004,.05,.28),lp=F(ctx,'lowpass',3600,1);ms.forEach(m=>[-14,0,14].forEach(dt=>{const o=osc('sawtooth',m,t,dt);o.connect(lp);o.start(t);o.stop(t+.35)}));lp.connect(g).connect(synth);g.connect(gn(.35)).connect(revIn)}
+  const o=osc('sawtooth',m,t);o.connect(lp);o.start(t);o.stop(t+dur+.05);const s=osc('sine',m-12,t);s.connect(g);s.start(t);s.stop(t+dur+.05);lp.connect(g).connect(synth)}
+function pluck(t,m,dur){const g=env(t,.003,.1,.22),lp=F(ctx,'lowpass',5200,2);lp.frequency.setValueAtTime(5200,t);lp.frequency.exponentialRampToValueAtTime(700,t+.16);
+  const o=osc('sawtooth',m,t,(Math.random()-.5)*10);o.connect(lp);o.start(t);o.stop(t+.3);lp.connect(g);g.connect(synth);g.connect(dIn)}
+function stab(t,ms){const g=env(t,.004,.06,.28),lp=F(ctx,'lowpass',3600,1);ms.forEach(m=>[-12,12].forEach(dt=>{const o=osc('sawtooth',m,t,dt);o.connect(lp);o.start(t);o.stop(t+.35)}));lp.connect(g).connect(synth);g.connect(gn(.35)).connect(revIn)}
 function padR(t,dur,ms,pv=.05){const r=Math.min(1.6,dur/3),g=gn(0);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(pv,t+r);g.gain.setValueAtTime(pv,t+dur-r);g.gain.exponentialRampToValueAtTime(.0001,t+dur);
   const lp=F(ctx,'lowpass',600,.5);lp.frequency.setValueAtTime(600,t);lp.frequency.linearRampToValueAtTime(1500,t+dur/2);lp.frequency.linearRampToValueAtTime(700,t+dur);
   ms.forEach(m=>[-8,8].forEach(dt=>{const o=osc('sawtooth',m,t,dt);o.connect(lp);o.start(t);o.stop(t+dur+.05)}));lp.connect(g).connect(synth);g.connect(gn(.6)).connect(revIn)}
-function guitar(t,m,dur,mute,v=.05){[-.65,.65].forEach(pn=>{const g=env(t,.003,v,mute?.11:dur),hp=F(ctx,'highpass',90),pre=gn(7),cab=F(ctx,'lowpass',mute?1700:4300,.9);
-  [m,m+7,m+12].forEach(n=>{const o=osc('sawtooth',n,t,pn*9+(Math.random()-.5)*6);o.connect(hp);o.start(t);o.stop(t+dur+.2)});
-  hp.connect(pre).connect(shp(ctx,9)).connect(F(ctx,'peaking',900,1)).connect(cab).connect(g);out(g,pn,synth);g.connect(gn(.12)).connect(revIn)})}
-function bassR(t,m,dur){const g=env(t,.004,.26,dur),lp=F(ctx,'lowpass',1100,1);['sawtooth','square'].forEach(tp=>{const o=osc(tp,m,t);o.connect(lp);o.start(t);o.stop(t+dur+.05)});lp.connect(shp(ctx,2)).connect(g).connect(synth)}
+function guitar(t,m,dur,mute,v=.05){const end=mute?.11:dur,ns=mute?[m,m+7]:[m,m+7,m+12];GTR.forEach((amp,i)=>{const g=env(t,.003,mute?v*.8:v,end);
+  ns.forEach(n=>{const o=osc('sawtooth',n,t,(i?9:-9)+(Math.random()-.5)*6);o.connect(g);o.start(t);o.stop(t+end+.05)});g.connect(amp)})}
+function bassR(t,m,dur){const g=env(t,.004,.26,dur),lp=F(ctx,'lowpass',1100,1);['sawtooth','square'].forEach(tp=>{const o=osc(tp,m,t);o.connect(lp);o.start(t);o.stop(t+dur+.05)});lp.connect(g).connect(RB)}
 function bell(t,m){const f=mtof(m),c=O(ctx,'sine',f,t),mo=O(ctx,'sine',f*3.5,t),mg=gn(0);mg.gain.setValueAtTime(f*2.2,t);mg.gain.exponentialRampToValueAtTime(1,t+.7);mo.connect(mg).connect(c.frequency);
   const g=env(t,.004,.12,.9);c.connect(g);out(g,(Math.random()-.5)*.6,synth);g.connect(gn(.35)).connect(dIn);g.connect(gn(.3)).connect(revIn);[c,mo].forEach(x=>{x.start(t);x.stop(t+1)})}
 function riser(t,dur){const s=ctx.createBufferSource();s.buffer=noiseBuf(ctx,2);s.loop=true;const b=F(ctx,'bandpass',300,2.5);b.frequency.setValueAtTime(300,t);b.frequency.exponentialRampToValueAtTime(8000,t+dur);
@@ -309,9 +312,8 @@ function playStep(ph,k,t,sd){const L=ph.level,s=k%16,bar=Math.floor(k/16),c=M.pr
     if(L>=3&&M.lead[s]!==null)bell(t,M.root+36+M.lead[s]);
   }}
 function keys(t,m,dur,v,pan=0){const f=mtof(m),c=O(ctx,'sine',f,t),mo=O(ctx,'sine',f,t),mg=gn(0);mg.gain.setValueAtTime(f*1.6,t);mg.gain.exponentialRampToValueAtTime(f*.15,t+.5);mo.connect(mg).connect(c.frequency);
-  const tn=O(ctx,'sine',f*7.02,t),tg=env(t,.001,v*.12,.08);tn.connect(tg);
-  const g=env(t,.006,v,dur);c.connect(g);tg.connect(g);const lp=F(ctx,'lowpass',2600,.5);g.connect(lp);out(lp,pan,synth);lp.connect(gn(.45)).connect(revIn);
-  [c,mo,tn].forEach(x=>{x.start(t);x.stop(t+dur+.1)})}
+    const g=env(t,.006,v,dur);c.connect(g);const lp=F(ctx,'lowpass',2600,.5);g.connect(lp);out(lp,pan,synth);lp.connect(gn(.45)).connect(revIn);
+  [c,mo].forEach(x=>{x.start(t);x.stop(t+dur+.1)})}
 const chord7=(deg,oct)=>[deg,deg+2,deg+4,deg+6].map(x=>sn(x,oct));
 function restStart(ph){const end=T0+ph.end,d=ph.end-ph.start,n=P[P.indexOf(ph)+1];if(!n||n.type!=='work')return;const rc=revCrash(),D=rc.duration;
   if(n.level===4){riser(end-4,4);play(rc,end-Math.min(D,d),.4,{off:Math.max(0,D-d),rev:.2})}else play(rc,end-1.3,.25,{off:D-1.3})}
